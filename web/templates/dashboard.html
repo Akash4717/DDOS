@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>AI DDoS Detector — Neo Console</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root{
+      --bg:#070814;
+      --panel:#0c1022;
+      --glass:rgba(255,255,255,0.04);
+      --line:rgba(255,255,255,0.06);
+      --txt:#e8edff;
+      --muted:#9fb0ff;
+      --accent:#7c9cff;
+      --accent2:#9a6bff;
+      --good:#3ee98a;
+      --bad:#ff5b6e;
+      --warn:#ffc857;
+    }
+    *{box-sizing:border-box;margin:0;padding:0}
+    html,body{height:100%}
+    body{
+      font-family: ui-sans-serif,system-ui,-apple-system,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial;
+      color:var(--txt);
+      background: radial-gradient(80vw 80vh at 20% 10%, #0c1130 0%, #070a1e 35%, #050613 70%, #04050f 100%);
+      overflow-x:hidden;
+    }
+
+    /* === Neon grid & node network background === */
+    .backgrid{
+      position:fixed; inset:0; z-index:-2;
+      background-image:
+        linear-gradient(var(--line) 1px, transparent 1px),
+        linear-gradient(90deg, var(--line) 1px, transparent 1px);
+      background-size: 44px 44px, 44px 44px;
+      filter:saturate(120%) contrast(110%);
+      mask-image: radial-gradient(80% 60% at 50% 40%, black 60%, transparent 100%);
+    }
+    canvas#mesh{position:fixed; inset:0; z-index:-1; opacity:.7}
+
+    .container{max-width:1400px; margin:24px auto; padding:0 16px}
+
+    /* === Header === */
+    .header{
+      display:flex; align-items:center; justify-content:space-between;
+      padding:20px 24px; border-radius:16px;
+      background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02));
+      border:1px solid var(--line);
+      box-shadow: 0 10px 40px rgba(15, 20, 60, .45), inset 0 1px 0 rgba(255,255,255,.04);
+      backdrop-filter: blur(8px);
+      position:relative; overflow:hidden;
+    }
+    .brand{display:flex; gap:16px; align-items:center}
+    .orb{
+      width:56px; height:56px; border-radius:14px; position:relative;
+      background: conic-gradient(from 210deg, #6ea2ff, #9a6bff, #4df3c1, #6ea2ff);
+      box-shadow: 0 0 40px rgba(124,156,255,.35), inset 0 0 20px rgba(0,0,0,.4);
+      animation: spin 6s linear infinite;
+      filter: saturate(120%);
+    }
+    .orb::after{
+      content:""; position:absolute; inset:4px; border-radius:10px;
+      background: linear-gradient(180deg, rgba(0,0,0,.65), rgba(0,0,0,.25));
+      backdrop-filter: blur(2px);
+    }
+    @keyframes spin{to{transform: rotate(360deg)}}
+    .title h1{font-size:20px; letter-spacing:.6px}
+    .title p{font-size:12px; color:var(--muted); opacity:.85}
+    .chip{
+      display:flex; gap:10px; align-items:center;
+      background: rgba(124,156,255,.12);
+      border:1px solid rgba(124,156,255,.35);
+      padding:10px 14px; border-radius:999px; font-size:12px;
+      box-shadow: 0 0 20px rgba(124,156,255,.15);
+    }
+    .dot{width:10px; height:10px; border-radius:50%;
+      background: radial-gradient(circle at 30% 30%, #fff, #7c9cff 40%, #4c67ff 60%);
+      box-shadow: 0 0 12px #7c9cff;
+    }
+
+    /* === Alert Toast === */
+    .toast{
+      position:fixed; right:24px; top:24px; z-index:20;
+      display:none; min-width:280px;
+      background: linear-gradient(180deg, rgba(255,91,110,.2), rgba(255,91,110,.05));
+      border:1px solid rgba(255,91,110,.4);
+      color:#ffeef1; padding:14px 16px; border-radius:12px;
+      box-shadow: 0 12px 40px rgba(255,91,110,.25);
+    }
+    .toast.show{display:flex; gap:12px; align-items:center; animation: slideIn .25s ease}
+    .toast b{color:#fff}
+    @keyframes slideIn{from{transform: translateY(-8px); opacity:0}to{transform:none; opacity:1}}
+
+    /* === Stat grid === */
+    .stats{
+      display:grid; grid-template-columns: repeat(5, minmax(180px,1fr)); gap:16px; margin:18px 0 22px;
+    }
+    .card{
+      background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02));
+      border:1px solid var(--line); border-radius:16px; padding:18px;
+      box-shadow: 0 10px 36px rgba(10, 14, 40, .35), inset 0 1px 0 rgba(255,255,255,.04);
+    }
+    .card h4{font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.8px}
+    .big{font-size:34px; font-weight:800; margin-top:6px}
+    .tag{font-size:12px; color:var(--muted); margin-top:6px}
+    .status{
+      position:relative; overflow:hidden;
+    }
+    .status.good{border-color:rgba(62,233,138,.45)}
+    .status.bad{border-color:rgba(255,91,110,.55); box-shadow: 0 0 40px rgba(255,91,110,.15)}
+    .pulse{
+      position:absolute; inset:-1px; border-radius:16px; pointer-events:none;
+      border:1px solid transparent;
+    }
+    .status.bad .pulse{animation: glow 2.2s ease-in-out infinite}
+    @keyframes glow{
+      0%,100%{box-shadow:0 0 0 0 rgba(255,91,110,.35)}
+      50%{box-shadow:0 0 0 10px rgba(255,91,110,0)}
+    }
+
+    /* === Controls === */
+    .controls{display:flex; gap:12px; flex-wrap:wrap; margin:6px 0 22px}
+    .btn{
+      padding:12px 18px; border-radius:12px; border:1px solid var(--line);
+      background: linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.03));
+      color:var(--txt); cursor:pointer; font-weight:700; letter-spacing:.3px;
+      display:flex; align-items:center; gap:10px;
+      transition: transform .06s ease, box-shadow .2s ease, border-color .2s ease;
+    }
+    .btn:hover{transform: translateY(-1px); box-shadow: 0 12px 28px rgba(124,156,255,.15); border-color: rgba(124,156,255,.45)}
+    .btn-primary{border-color:rgba(124,156,255,.45)}
+    .btn-danger{border-color:rgba(255,91,110,.5)}
+    .btn .led{width:9px; height:9px; border-radius:50%}
+    .led-blue{background:#7c9cff; box-shadow:0 0 10px #7c9cff}
+    .led-red{background:#ff5b6e; box-shadow:0 0 10px #ff5b6e}
+
+    /* === Panels === */
+    .panels{display:grid; grid-template-columns: 1.2fr .8fr; gap:16px}
+    .panel{
+      background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02));
+      border:1px solid var(--line); border-radius:16px; padding:18px;
+      box-shadow: 0 10px 36px rgba(10, 14, 40, .35), inset 0 1px 0 rgba(255,255,255,.04);
+    }
+    .panel h3{font-size:14px; text-transform:uppercase; letter-spacing:1px; color:var(--muted); margin-bottom:10px}
+    .canvas-wrap{height:320px}
+    .log-table{
+      width:100%; border-collapse:collapse; margin-top:8px; font-size:14px
+    }
+    .log-table th,.log-table td{padding:10px 8px; border-bottom:1px solid var(--line)}
+    .badge{padding:4px 10px; border-radius:999px; font-weight:800; font-size:12px}
+    .b-good{background:rgba(62,233,138,.12); color:var(--good); border:1px solid rgba(62,233,138,.35)}
+    .b-bad{background:rgba(255,91,110,.12); color:var(--bad); border:1px solid rgba(255,91,110,.35)}
+    .b-warn{background:rgba(255,200,87,.12); color:var(--warn); border:1px solid rgba(255,200,87,.35)}
+
+    /* === Footer === */
+    .footer{color:var(--muted); text-align:center; margin:22px 0 8px; font-size:12px}
+
+    @media (max-width: 1080px){
+      .stats{grid-template-columns: repeat(2,1fr)}
+      .panels{grid-template-columns: 1fr}
+      .canvas-wrap{height:280px}
+    }
+    /* 🔄 NEW: Mitigation button style */
+.btn-green {
+  border-color: rgba(62,233,138,.45);
+}
+.led-green {
+  background: #3ee98a;
+  box-shadow: 0 0 10px #3ee98a;
+}
+
+  </style>
+</head>
+<body>
+  <div class="backgrid"></div>
+  <canvas id="mesh"></canvas>
+
+  <!-- Attack toast -->
+  <div class="toast" id="attackToast">
+    <span>⚠️</span>
+    <div>
+      <b>DDoS Attack Detected</b>
+      <div id="toastLine" style="font-size:12px;opacity:.85">Mitigation rules warming up…</div>
+    </div>
+  </div>
+
+  <div class="container">
+    <!-- Header -->
+    <div class="header">
+      <div class="brand">
+        <div class="orb" aria-hidden="true"></div>
+        <div class="title">
+          <h1>AI-Powered DDoS Detection Console</h1>
+          <p>Live telemetry • ML inference • Anomaly spotlight</p>
+        </div>
+      </div>
+      <div class="chip">
+        <div class="dot"></div>
+        <div><b>Model accuracy</b> <span id="model-accuracy">—</span></div>
+      </div>
+    </div>
+
+    <!-- Stat grid -->
+    <div class="stats">
+      <div class="card status" id="status-card">
+        <h4>System Status</h4>
+        <div class="big" id="status">Normal</div>
+        <div class="tag">Last check: <span id="last-check">—</span></div>
+        <div class="pulse"></div>
+      </div>
+      <div class="card">
+        <h4>Packets / Sec</h4>
+        <div class="big" id="packets-per-sec">0</div>
+        <div class="tag">Current traffic rate</div>
+      </div>
+      <div class="card">
+        <h4>Unique Sources</h4>
+        <div class="big" id="unique-ips">0</div>
+        <div class="tag">Active IPs observed</div>
+      </div>
+      <div class="card">
+        <h4>Detection Confidence</h4>
+        <div class="big" id="confidence">0%</div>
+        <div class="tag" id="confidence-trend">AI certainty level</div>
+      </div>
+      <div class="card">
+        <h4>Total Alerts</h4>
+        <div class="big" id="alerts">0</div>
+        <div class="tag">Incidents recorded</div>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="controls">
+      <button class="btn btn-primary" onclick="refreshStats()">
+        <span class="led led-blue"></span> Refresh
+      </button>
+      <button class="btn btn-danger" onclick="resetStats()">
+        <span class="led led-red"></span> Reset Statistics
+      </button>
+    </div>
+    <!-- 🔄 NEW: Mitigation button -->
+<button class="btn btn-green" onclick="triggerMitigation()">
+  <span class="led led-green"></span> Mitigate Attack
+</button>
+
+
+    <!-- Panels -->
+    <div class="panels">
+      <div class="panel">
+        <h3>Real-Time Traffic</h3>
+        <div class="canvas-wrap"><canvas id="trafficChart"></canvas></div>
+      </div>
+      <div class="panel">
+        <h3>Detection Overview</h3>
+        <div class="canvas-wrap"><canvas id="detectionChart"></canvas></div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
+      <h3>Security Event Log</h3>
+      <table class="log-table">
+        <thead>
+          <tr>
+            <th style="width:22%">Timestamp</th>
+            <th style="width:28%">Type</th>
+            <th style="width:20%">Confidence</th>
+            <th style="width:30%">Packets / Sec</th>
+          </tr>
+        </thead>
+        <tbody id="attack-log">
+          <tr><td colspan="4" style="color:var(--muted); padding:14px">No security events detected</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="footer">
+      AI DDoS Detector • Neon Theme • Live ML Inference
+    </div>
+  </div>
+
+  <script>
+    // ===== Animated node network (Theme 2 • Animation A) =====
+    (function(){
+      const c = document.getElementById('mesh');
+      const ctx = c.getContext('2d');
+      let W, H, nodes;
+      function size(){ W = c.width = innerWidth; H = c.height = innerHeight }
+      size(); addEventListener('resize', size);
+
+      function makeNodes(n){
+        const a = [];
+        for(let i=0;i<n;i++){
+          a.push({
+            x: Math.random()*W,
+            y: Math.random()*H,
+            vx: (Math.random()-0.5)*0.4,
+            vy: (Math.random()-0.5)*0.4,
+            r: 1.2 + Math.random()*1.4
+          });
+        }
+        return a;
+      }
+      nodes = makeNodes(90);
+
+      function step(){
+        ctx.clearRect(0,0,W,H);
+        // glow layer
+        ctx.fillStyle = 'rgba(124,156,255,0.08)';
+        ctx.fillRect(0,0,W,H);
+
+        // links
+        for(let i=0;i<nodes.length;i++){
+          for(let j=i+1;j<nodes.length;j++){
+            const a = nodes[i], b = nodes[j];
+            const dx=a.x-b.x, dy=a.y-b.y, d2 = dx*dx+dy*dy;
+            if(d2 < 120*120){
+              const o = 1 - (d2/(120*120));
+              ctx.strokeStyle = `rgba(124,156,255,${o*0.25})`;
+              ctx.lineWidth = 1;
+              ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+            }
+          }
+        }
+
+        // nodes
+        for(const n of nodes){
+          n.x+=n.vx; n.y+=n.vy;
+          if(n.x<0||n.x>W) n.vx*=-1;
+          if(n.y<0||n.y>H) n.vy*=-1;
+          const g = ctx.createRadialGradient(n.x,n.y,0,n.x,n.y,n.r*4);
+          g.addColorStop(0,'rgba(124,156,255,0.95)');
+          g.addColorStop(1,'rgba(124,156,255,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(n.x,n.y,n.r*2,0,Math.PI*2); ctx.fill();
+        }
+        requestAnimationFrame(step);
+      }
+      step();
+    })();
+
+    // ===== Charts =====
+    const trafficCtx = document.getElementById('trafficChart').getContext('2d');
+    const detectionCtx = document.getElementById('detectionChart').getContext('2d');
+
+    const trafficChart = new Chart(trafficCtx, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [{
+          label: 'Packets / Sec',
+          data: [],
+          borderWidth: 2,
+          borderColor: '#7c9cff',
+          backgroundColor: 'rgba(124,156,255,0.12)',
+          fill: true,
+          tension: .35,
+          pointRadius: 0
+        }]
+      },
+      options: {
+        responsive: true,
+        animation: { duration: 250 },
+        scales: {
+          x: {
+            grid: { color: 'rgba(255,255,255,0.08)', drawBorder:false },
+            ticks: { display:false }
+          },
+          y: {
+            beginAtZero:true,
+            grid: { color: 'rgba(255,255,255,0.08)', drawBorder:false },
+            ticks: { color: 'rgba(232,237,255,.75)' }
+          }
+        },
+        plugins: {
+          legend: { labels: { color:'rgba(232,237,255,.85)' } }
+        }
+      }
+    });
+
+    const detectionChart = new Chart(detectionCtx, {
+      type: 'doughnut',
+      data: {
+        labels: ['Normal', 'Attacks'],
+        datasets: [{
+          data: [100,0],
+          backgroundColor: ['rgba(62,233,138,.85)','rgba(255,91,110,.85)'],
+          borderColor: ['rgba(62,233,138,1)','rgba(255,91,110,1)'],
+          borderWidth: 1
+        }]
+      },
+      options: {
+        responsive:true,
+        cutout: '68%',
+        plugins: {
+          legend: { position:'bottom', labels:{ color:'rgba(232,237,255,.85)' } }
+        }
+      }
+    });
+
+    // ===== Dashboard logic =====
+    const fmt = (n)=> Number(n||0).toLocaleString();
+
+    function setStatusVisual(status){
+      const card = document.getElementById('status-card');
+      card.classList.remove('good','bad');
+      if(status && status !== 'Normal'){
+        card.classList.add('bad');
+        showToast(`Attack Type: ${status}`);
+      }else{
+        card.classList.add('good');
+        hideToast();
+      }
+    }
+
+    function showToast(line){
+      const t = document.getElementById('attackToast');
+      document.getElementById('toastLine').textContent = line || 'Mitigation rules warming up…';
+      t.classList.add('show');
+    }
+    function hideToast(){
+      document.getElementById('attackToast').classList.remove('show');
+    }
+
+    async function updateDashboard(){
+      try{
+        const res = await fetch('/api/stats');
+        const data = await res.json();
+
+        // model accuracy
+        const acc = (data.model_accuracy ?? 0).toFixed(1) + '%';
+        document.getElementById('model-accuracy').textContent = acc;
+
+        // stats
+        const cur = data.current || {};
+        document.getElementById('status').textContent = cur.status ?? 'Normal';
+        document.getElementById('packets-per-sec').textContent = fmt(Math.round(cur.packets_per_sec || 0));
+        document.getElementById('unique-ips').textContent = fmt(cur.unique_src_ips || 0);
+        document.getElementById('confidence').textContent = (cur.confidence ?? 0).toFixed(1)+'%';
+        document.getElementById('alerts').textContent = fmt(cur.alerts || 0);
+        document.getElementById('last-check').textContent = new Date().toLocaleTimeString();
+
+        // trend label
+        const conf = Number(cur.confidence||0);
+        const trend = document.getElementById('confidence-trend');
+        if(conf>80){ trend.textContent = '↑ High certainty'; trend.style.color='var(--good)'; }
+        else if(conf>50){ trend.textContent='→ Moderate certainty'; trend.style.color='var(--txt)'; }
+        else{ trend.textContent='↓ Low certainty'; trend.style.color='var(--bad)'; }
+
+        // status visuals
+        setStatusVisual(cur.status);
+
+        // traffic series
+        const th = Array.isArray(data.traffic_history) ? data.traffic_history : [];
+        trafficChart.data.labels = th.map(()=> '');
+        trafficChart.data.datasets[0].data = th;
+        trafficChart.update();
+
+        // detection pie
+        const dh = Array.isArray(data.detection_history) ? data.detection_history : [];
+        const normalCount = dh.filter(d => !d.is_attack).length;
+        const attackCount = dh.filter(d => d.is_attack).length;
+        detectionChart.data.datasets[0].data = [normalCount, attackCount];
+        detectionChart.update();
+
+        // attack log
+        const logBody = document.getElementById('attack-log');
+        const log = Array.isArray(data.attack_log) ? data.attack_log : [];
+        if(log.length){
+          logBody.innerHTML = log.map(a=>{
+            const ts = a.time || a.timestamp || '—';
+            const t = a.type || '—';
+            const conf = a.confidence || '—';
+            const pps = a.packets_per_sec ?? '—';
+            const badge = (t==='Normal') ? 'b-good' : (t.includes('Flood')||t.includes('Attack') ? 'b-bad' : 'b-warn');
+            return `
+              <tr>
+                <td>${ts}</td>
+                <td><span class="badge ${badge}">${t}</span></td>
+                <td>${conf}</td>
+                <td>${pps}</td>
+              </tr>`;
+          }).join('');
+        }else{
+          logBody.innerHTML = `<tr><td colspan="4" style="color:var(--muted); padding:14px">No security events detected</td></tr>`;
+        }
+
+      }catch(err){
+        console.error('Update failed:', err);
+      }
+    }
+
+    function refreshStats(){ updateDashboard(); }
+
+    async function resetStats(){
+      if(!confirm('Reset all statistics?')) return;
+      try{
+        await fetch('/api/reset', {method:'POST'});
+        // Optimistic UI reset
+        trafficChart.data.labels = [];
+        trafficChart.data.datasets[0].data = [];
+        trafficChart.update();
+        detectionChart.data.datasets[0].data = [100,0];
+        detectionChart.update();
+        document.getElementById('status').textContent='Normal';
+        document.getElementById('confidence').textContent='0%';
+        document.getElementById('alerts').textContent='0';
+        document.getElementById('packets-per-sec').textContent='0';
+        document.getElementById('unique-ips').textContent='0';
+        setStatusVisual('Normal');
+        document.getElementById('attack-log').innerHTML =
+          `<tr><td colspan="4" style="color:var(--muted); padding:14px">No security events detected</td></tr>`;
+      }catch(e){ console.error('Reset failed', e); }
+    }
+    async function triggerMitigation() {
+  if(!confirm('Activate mitigation measures on the victim?')) return;
+  try {
+    const res = await fetch('/api/trigger_mitigation', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({action: 'enable_global_rate_limit'})
+    });
+    const data = await res.json();
+    if(data.ok) {
+      alert('Mitigation activated successfully on victim!');
+    } else {
+      alert('Mitigation failed or already active.');
+    }
+  } catch(err) {
+    console.error('Mitigation trigger failed:', err);
+    alert('Error contacting detector for mitigation.');
+  }
+}
+
+
+    // schedule updates
+    updateDashboard();
+    setInterval(updateDashboard, 2000);
+    // expose for buttons
+    window.refreshStats = refreshStats;
+    window.resetStats = resetStats;
+    // 🔄 NEW: Manual mitigation trigger
+
+
+  </script>
+</body>
+</html>
